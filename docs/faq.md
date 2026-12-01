@@ -83,17 +83,26 @@ export MIN_CHARS=600
 python3 meeting_summary.py --dry-run --lookback 30
 ```
 
-**2. 会议没有生成笔记**
-这是最常见的原因。飞书只有**开了会议笔记 / 纪要**的会才有逐字稿。
-没有笔记的会，`vc +detail` 返回里没有 `note_id`，脚本只能跳过 —— 不是 bug。
+**2. 那场会飞书什么都没留下**
+这是最常见的原因。飞书有两种独立的产物，**任一种存在就有逐字稿**：
+
+- **会议笔记**（`note_id`）—— 有人在会里开了纪要
+- **录制 / 妙记**（`minute_token`）—— 有人录了像
+
+两个都没有，脚本只能跳过 —— 不是 bug。
 
 验证一场会：
 
 ```bash
 lark-cli vc +detail --as user --meeting-ids <会议ID> --json
+lark-cli vc +recording --as user --meeting-ids <会议ID> --json
 ```
 
-看到 `"hint": "no minute file for this meeting"` 就是没笔记。
+看到 `note_id not found` 且 `no recording available` / `data not exist`，就是两样都没有，
+**这场会的内容找不回来了**。下次记得开会时开会议笔记，或让管理员在后台开自动录制。
+
+> 妙记归**录制发起人**所有。对方录的会，要能查到靠的是 `--participant-ids me` 那条路；
+> 对方没共享给你就会报无权限（`2091005`）。
 
 **3. 时区不对**
 `vc +search` 的日期是本地时间算的。服务器时区如果是 UTC，
@@ -133,20 +142,20 @@ lark-cli event consume minutes.minute.generated_v1 --as user --dry-run
 有些推理模型会先吐一大段 thinking 块。如果 `max_tokens` 设小了，
 token 全被思考吃光，正文返回空。
 
-脚本的 `max_tokens` 是 `8000`，大部分模型够用。还不够就改大：
+脚本的 `max_tokens` 默认是 `32000`（用环境变量 `AI_MAX_TOKENS` 覆盖），大部分模型够用。
 
-```python
-"max_tokens": 8000,   # ← 改这里
+```bash
+export AI_MAX_TOKENS=32000   # ← 改这里
 ```
 
 脚本遇到「有返回但没正文」时会打印：
 
 ```
 [AI 无正文] blocks=['thinking'] stop=max_tokens
-→ 思考块把输出额度用光了。调大 AI_MAX_TOKENS（比如 16000）再试。
+→ 思考块把输出额度用光了。调大 AI_MAX_TOKENS（比如 64000）再试。
 ```
 
-**看到这行就把 `AI_MAX_TOKENS` 调到 32000。** 实测 16000 在带概括的长纪要上仍可能不够 ——
+**看到这行就把 `AI_MAX_TOKENS` 调大。** 实测 16000 在带概括的长纪要上不够 ——
 有些模型先输出一大段思考，额度被吃光，正文一个字都没有。
 
 ### 填了 DeepSeek 地址却一直 404

@@ -21,3 +21,6 @@ venv/
 # 系统
 .DS_Store
 Thumbs.db
+
+# 本机/线上部署的具体信息（服务器地址、账号），不进公开仓
+docs/deploy-this-machine.md

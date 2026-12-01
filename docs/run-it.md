@@ -2,7 +2,52 @@
 
 脚本本身只做一件事：跑一次、处理完、退出。**它不需要一直挂着。**
 
-所以问题不是「装什么服务」，而是「谁来定时叫醒它」。下面四种方式，按从轻到重排列，选一种就行。
+所以问题不是「装什么服务」，而是「谁来定时叫醒它」。下面几种方式，按从轻到重排列，选一种就行。
+
+---
+
+## 方式零：一条命令装成常驻（本机推荐）
+
+> ⚠️ **同一场会只能有一个机器在跑。** 每台机器各有一份 `state.json`，
+> 两边都跑会对同一场会生成**两份文档、两张卡片**。
+> 如果 VPS 上已经有一份定时任务，就别在本机再装 —— 二选一。
+
+```bash
+bash deploy/install.sh
+```
+
+这一条命令会做完四件事：
+
+1. 把脚本、状态、日志复制到**内置盘**的纯 ASCII 路径
+   （`~/Library/Application Support/feishu-meeting-minutes/`）
+2. 写好模型凭据 `ai.env`（权限 600，不进 git）
+3. 装两个 launchd 任务：每 10 分钟跑一次的纪要任务 + 每天 09:00 的心跳
+4. 立刻启动
+
+**为什么运行副本不放在项目目录里**：launchd 不能读、不能写、也不能执行外接卷上的文件，
+而且 launchd 传中文路径参数会乱码（项目所在的外接卷 + 中文目录名两个坑都踩）。
+所以运行副本一律放内置盘，项目里只留这份安装脚本。
+
+**改完代码要重新装**：
+
+```bash
+bash deploy/install.sh    # 会覆盖运行副本，但保留状态，不会重做已处理的会
+```
+
+**验证装好了**（两个都要看）：
+
+```bash
+launchctl list | grep feishu-meeting-minutes
+cat ~/Library/Application\ Support/feishu-meeting-minutes/state.json | grep last_run
+```
+
+`last_run` 会每 10 分钟变一次。**如果它不动，就是没在跑**，跟日志存不存在无关。
+
+**卸载**：
+
+```bash
+bash deploy/install.sh --uninstall    # 运行副本和状态保留
+```
 
 ---
 
@@ -49,6 +94,9 @@ claude -p "在 $(pwd) 跑 python3 meeting_summary.py --lookback 1，如果有错
 
 ### macOS —— launchd
 
+> 不想手写 plist 就用 `bash deploy/install.sh`，它已经按下面的规格装好了。
+> 手写的话，规格是这样（**注意下面的坑，别踩**）：
+
 新建 `~/Library/LaunchAgents/com.me.meeting-minutes.plist`：
 
 ```xml
@@ -85,6 +133,11 @@ tail -f /tmp/meeting-minutes.log
 - `ProgramArguments` 里必须是**绝对路径**，`~` 不会被展开
 - 如果你的 Python 是 conda / pyenv / homebrew 装的，路径不是 `/usr/bin/python3`。
   用 `which python3` 查出来填进去，否则 launchd 会找不到
+
+**再加一条（本机专属，最容易中招）**：
+
+- **别把路径指向 `/Volumes/…` 或带中文的目录**。launchd 不能读外接卷，传中文路径参数还会乱码。
+  入口脚本放内置盘纯 ASCII 路径，日志和状态一起搬 —— 只搬可执行文件是不够的。
 
 卸载：`launchctl unload ~/Library/LaunchAgents/com.me.meeting-minutes.plist`
 

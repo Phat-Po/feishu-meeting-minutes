@@ -37,8 +37,9 @@ import urllib.request
 from pathlib import Path
 
 MAX_CHARS = 45000          # 单次送入的逐字稿上限
-CHUNK_ABOVE = 30000        # 超过这个字数就分块提炼再合并
-CHUNK_SIZE = 14000         # 每块目标字数
+# 三个都支持环境变量覆盖（文档里写的 CHUNK_ABOVE / CHUNK_SIZE / PROMPT_FILE 要真的生效）
+CHUNK_ABOVE = int(os.environ.get("CHUNK_ABOVE") or 30000)   # 超过这个字数就分块提炼再合并
+CHUNK_SIZE = int(os.environ.get("CHUNK_SIZE") or 14000)     # 每块目标字数
 MIN_CHARS = 600            # 逐字稿短于这个就跳过（多半是误触）
 MIN_DURATION = 120         # 录音时长短于这个秒数就跳过
 MAX_CHAPTERS = 16          # 详细章节最多留多少条，防止末尾拖太长
@@ -144,6 +145,15 @@ REDUCE_PROMPT = """你是会议记录员。下面是一场长会议分段提取�
 
 分段事实记录：
 """
+
+# PROMPT_FILE 指向自己的提示词文件（docs/customize.md 承诺的用法）。
+# 读不出来就用内置的，但要出声，别静默忽略。
+_prompt_file = os.environ.get("PROMPT_FILE", "").strip()
+if _prompt_file:
+    try:
+        PROMPT = Path(_prompt_file).expanduser().read_text(encoding="utf-8")
+    except OSError as e:
+        print(f"  [PROMPT_FILE 读不出来，改用内置提示词] {e}", file=sys.stderr)
 
 
 # ─────────────────────────── 基础工具 ───────────────────────────
@@ -515,14 +525,25 @@ def scan_vc(profile: str, days: int) -> list[dict]:
             continue
         for mt in det.get("data", {}).get("meetings", []):
             note_id = mt.get("note_id")
-            if not note_id:
+            if note_id:
+                out.append({
+                    "profile": profile, "source": "vc", "id": str(note_id),
+                    "title": mt.get("topic") or "会议",
+                    "when": mt.get("start_time") or "",
+                    "ref": note_id,
+                })
                 continue
-            out.append({
-                "profile": profile, "source": "vc", "id": str(note_id),
-                "title": mt.get("topic") or "会议",
-                "when": mt.get("start_time") or "",
-                "ref": note_id,
-            })
+            # 没有会议笔记，但有人录了像（妙记）——照样能用妙记里的逐字稿。
+            # 对方发起的会常常只有录制、没有笔记，少了这一步就整场漏掉。
+            minute_token = mt.get("minute_token")
+            if minute_token:
+                out.append({
+                    "profile": profile, "source": "minutes", "id": str(minute_token),
+                    "title": mt.get("topic") or "会议",
+                    "when": mt.get("start_time") or "",
+                    "ref": str(minute_token), "duration": 0,
+                    "app_link": f"https://meetings.feishu.cn/minutes/{minute_token}",
+                })
     return out
 
 
@@ -535,25 +556,33 @@ def parse_duration_seconds(desc: str) -> int:
 
 
 def scan_minutes(profile: str, days: int) -> list[dict]:
-    """上传录音：飞书转成的妙记。"""
+    """上传录音：飞书转成的妙记。
+
+    两种找法都要跑：自己拥有的（--owner-ids me），和自己参加过的
+    （--participant-ids me）。别人发起、别人录的会，妙记归对方所有，
+    只查 owner 会整场漏掉。
+    """
     end = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
     start = (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
     out = []
-    for it in page_all(profile, ["minutes", "+search", "--as", "user", "--owner-ids", "me",
-                                 "--start", start, "--end", end]):
-        token = it.get("token")
-        if not token:
-            continue
-        desc = (it.get("meta_data") or {}).get("description", "")
-        title = re.sub(r"<[^>]+>", "", it.get("display_info", "")).split("\n")[0].strip()
-        m = re.search(r"开始时间:\s*(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})", desc)
-        when = f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}" if m else ""
-        out.append({
-            "profile": profile, "source": "minutes", "id": str(token),
-            "title": title or "录音", "when": when, "ref": token,
-            "duration": parse_duration_seconds(desc),
-            "app_link": (it.get("meta_data") or {}).get("app_link", ""),
-        })
+    seen_tokens = set()
+    for filt in (["--owner-ids", "me"], ["--participant-ids", "me"]):
+        for it in page_all(profile, ["minutes", "+search", "--as", "user", *filt,
+                                     "--start", start, "--end", end]):
+            token = it.get("token")
+            if not token or token in seen_tokens:
+                continue
+            seen_tokens.add(token)
+            desc = (it.get("meta_data") or {}).get("description", "")
+            title = re.sub(r"<[^>]+>", "", it.get("display_info", "")).split("\n")[0].strip()
+            m = re.search(r"开始时间:\s*(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})", desc)
+            when = f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}" if m else ""
+            out.append({
+                "profile": profile, "source": "minutes", "id": str(token),
+                "title": title or "录音", "when": when, "ref": token,
+                "duration": parse_duration_seconds(desc),
+                "app_link": (it.get("meta_data") or {}).get("app_link", ""),
+            })
     return out
 
 

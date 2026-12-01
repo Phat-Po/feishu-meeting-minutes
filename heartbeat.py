@@ -24,7 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from meeting_summary import (  # noqa: E402
-    env_int, lark, load_state, own_open_id, profiles,
+    env, env_int, lark, load_state, own_open_id, profiles,
 )
 
 
@@ -111,7 +111,7 @@ def main() -> int:
     if args.dry_run:
         print("（空跑，没发消息）")
         return 0
-    profile = profiles()[0]
+    profile = env("HEARTBEAT_PROFILE") or profiles()[0]
     return 0 if send_alert(profile, alert) else 1
 
 

@@ -231,6 +231,9 @@ export LARK_PROFILES="cli_xxxxxxxx,cli_yyyyyyyy"
 
 脚本只跑一次就退出，找个东西定时拉起它：
 
+> ⚠️ **同一场会只能有一个机器在跑。** 每台机器各有一份 `state.json`（记住「处理过哪些」），
+> 两边都跑会对同一场会生成**两份文档、两张卡片**。装之前先确认线上已经跑的是哪台。
+
 **自己的电脑（macOS）** —— `launchd`，每 10 分钟：
 
 ```bash
@@ -351,12 +354,13 @@ python3 heartbeat.py                # 有问题就发飞书消息
 AGENTS.md                 流水线说明书 —— 写给要让 AI 复现/改造的人
 meeting_summary.py        主脚本，单文件，只用 Python 标准库
 heartbeat.py              检查定时任务有没有在跑
+deploy/install.sh         一条命令装成本机常驻（内置盘 + launchd + 心跳）
 deploy/run.example.sh     服务器上定时任务的启动器模板
 docs/feishu-setup.md      飞书应用配置：建应用、开权限、发布、授权
 docs/run-it.md            怎么跑：本机 / 服务器 / 定时任务 / Docker / Windows
 docs/customize.md         改提示词、换模型、加后处理
 docs/faq.md               踩过的坑和限制
-docs/known-issues.md      错题本：11 条真踩过的坑，带编号可搜
+docs/known-issues.md      错题本：12 条真踩过的坑，带编号可搜
 CHANGELOG.md              更新记录
 .env.example              配置模板
 ```

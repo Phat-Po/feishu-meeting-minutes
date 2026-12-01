@@ -31,15 +31,18 @@
 | | 线上会议 | 上传录音 |
 |---|---|---|
 | 领域 | `vc` | `minutes`（妙记） |
-| 列表 | `vc +search --start --end` | `minutes +search --owner-ids me --start --end` |
+| 列表 | `vc +search --start --end` | `minutes +search --owner-ids me --start --end` 和 `--participant-ids me` 各跑一遍 |
 | 拿到内容 | `vc +detail` → `note_id` → `note +detail` → `verbatim_doc_token` → `docs +fetch` | `minutes +detail --transcript --output-dir` → 读文件 |
 | 有说话人名字吗 | **没有**，只有时间戳 | **有**，`Speaker 1` / `Speaker 2` |
 | 有播放地址吗 | 没有 | 有，`meta_data.app_link` |
 
-**两个坑**：
+**三个坑**：
 
 1. `minutes +search` 一页最多 30 条，**必须翻页**（`page_token` + `has_more`），否则录音多的账号会静默漏数据。
 2. `minutes +detail` 不返回播放地址，只有 `+search` 的 `meta_data.app_link` 有。
+3. **一场会可以只有录制、没有会议笔记**（对方发起、对方录的会就是这样）。`vc +detail` 这时不给 `note_id`、但给 `minute_token`，
+   走妙记那条路拿逐字稿。只认 `note_id` 会把这类会整场漏掉。
+   反过来，妙记只查 `--owner-ids me` 也会漏 —— 别人录的妙记归对方所有，要补查 `--participant-ids me`。
 
 ---
 
@@ -248,3 +251,56 @@ lark-cli whiteboard +export --whiteboard-token <tok> --output-type preview --out
 | 去重 / 锁 / 心跳 | 不绑 | 直接用 |
 
 **结论**：换平台时，第 1、5、6 步要重写；第 2、3、4 步和整套状态管理可以原样搬。
+
+---
+
+## 十一、线上跑的是哪台机器
+
+**这套东西应该只在一台机器上跑，通常是 VPS。** 具体是哪台、什么地址、用哪个账号，
+记在 `docs/deploy-this-machine.md`（这份文件被 `.gitignore` 排除，不进公开仓）。
+
+**⚠️ 只能有一台机器在跑。** 每台机器各有一份 `state.json`，
+两边都跑会对同一场会生成两份文档、两张卡片（彼此不知道对方处理过什么）。
+装第二台之前，先确认线上那台在不在跑。
+
+### 怎么确认它在跑
+
+```bash
+ssh <你的服务器> 'cd <项目目录> && tail -3 run.log'
+```
+
+看两样：`run.log` 里每 10 分钟一行、`本次新增纪要 N 条`；
+`state.json` 的 `last_run` 在不在往前推。
+
+### 「会开完了没出纪要」怎么排查
+
+**先分两种情况，别先假定是定时器的问题：**
+
+1. **任务没跑** —— 看 `state.json` 的 `last_run` 在不在动。不动就是任务或登录态的问题。
+2. **任务跑了但没素材** —— 飞书那边根本没留下逐字稿。查这场会有没有产物：
+
+   ```bash
+   lark-cli vc +detail --as user --meeting-ids <会议ID>
+   ```
+
+   - 有 `note_id` → 有会议笔记，脚本能拿到逐字稿
+   - 只有 `minute_token` → 只有录制，脚本也能拿到（走妙记那条路）
+   - 两个都没有 → **飞书什么都没存**，没有逐字稿就没有纪要，改不了
+
+   这种情况的解法在飞书那边：开会时开会议笔记，或在企业管理后台开
+   「会议自动录制」+「语音/视频通话自动录制」（后者专管 1 对 1 通话）。
+
+### 改完代码怎么上线
+
+```bash
+# ① 备份
+ssh <你的服务器> 'cd <项目目录> && cp -p meeting_summary.py meeting_summary.py.bak-$(date +%Y%m%d)'
+# ② 上传
+scp meeting_summary.py heartbeat.py <你的服务器>:<项目目录>/
+# ③ 自检 + 空跑
+ssh <你的服务器> 'cd <项目目录> && /usr/bin/python3 meeting_summary.py --self-test && /usr/bin/python3 meeting_summary.py --dry-run --lookback 30'
+```
+
+**改完跑一次 `--dry-run` 看候选数量对不对，再等下一次 cron 自己跑，看 `run.log` 有没有出错。**
+具体地址与账号见 `docs/deploy-this-machine.md`（不进公开仓）。
+
